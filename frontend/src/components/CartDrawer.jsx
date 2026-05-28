@@ -94,7 +94,7 @@ const CartDrawer = () => {
                   </div>
                   <div className="cart-item-info">
                     <p className="cart-item-name">{product.name}</p>
-                    <p className="cart-item-price">${parseFloat(product.price).toFixed(2)}</p>
+                    <p className="cart-item-price">₹{parseFloat(product.price).toFixed(2)}</p>
                     <div className="cart-item-qty">
                       <button
                         className="qty-btn"
@@ -112,7 +112,7 @@ const CartDrawer = () => {
                   </div>
                   <div className="cart-item-right">
                     <p className="cart-item-subtotal">
-                      ${(parseFloat(product.price) * quantity).toFixed(2)}
+                      ₹{(parseFloat(product.price) * quantity).toFixed(2)}
                     </p>
                     <button
                       className="cart-item-remove"
@@ -131,7 +131,7 @@ const CartDrawer = () => {
             <div className="cart-footer">
               <div className="cart-total">
                 <span>Total</span>
-                <span className="cart-total-price">${totalPrice.toFixed(2)}</span>
+                <span className="cart-total-price">₹{totalPrice.toFixed(2)}</span>
               </div>
 
               {!checkoutOpen ? (

@@ -436,7 +436,7 @@ const ProductsTab = () => {
                   <td style={{ color: 'var(--gray-500)' }}>
                     {p.category?.name || <span style={{ color: 'var(--gray-300)' }}>—</span>}
                   </td>
-                  <td className="product-table-price">${parseFloat(p.price).toFixed(2)}</td>
+                  <td className="product-table-price">₹{parseFloat(p.price).toFixed(2)}</td>
                   <td>
                     <span style={{
                       fontWeight: 600,

@@ -57,7 +57,7 @@ const ProductCard = ({ product }) => {
           <p className="product-desc">{product.description}</p>
         )}
         <div className="product-footer">
-          <span className="product-price">${parseFloat(product.price).toFixed(2)}</span>
+          <span className="product-price">₹{parseFloat(product.price).toFixed(2)}</span>
           <button
             className="product-add-btn"
             onClick={handleAdd}

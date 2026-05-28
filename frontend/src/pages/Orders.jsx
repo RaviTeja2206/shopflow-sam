@@ -54,7 +54,7 @@ const OrderCard = ({ order, onCancel }) => {
         <div className="order-card-meta">
           <span className="order-card-date">{formatDate(order.created_at)}</span>
           <StatusBadge status={order.status} />
-          <span className="order-card-amount">${parseFloat(order.total_amount).toFixed(2)}</span>
+          <span className="order-card-amount">₹{parseFloat(order.total_amount).toFixed(2)}</span>
         </div>
       </div>
 
@@ -64,7 +64,7 @@ const OrderCard = ({ order, onCancel }) => {
             <div key={item.id} className="order-item-row">
               <span className="order-item-name">{item.product_name}</span>
               <span className="order-item-qty">× {item.quantity}</span>
-              <span className="order-item-subtotal">${parseFloat(item.subtotal).toFixed(2)}</span>
+              <span className="order-item-subtotal">₹{parseFloat(item.subtotal).toFixed(2)}</span>
             </div>
           ))}
         </div>

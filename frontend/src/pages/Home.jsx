@@ -73,7 +73,7 @@ const Home = () => {
               </svg>
             </div>
             <div className="stat-info">
-              <div className="stat-value">{loadingOrders ? '—' : `$${totalSpent.toFixed(0)}`}</div>
+              <div className="stat-value">{loadingOrders ? '—' : `₹${totalSpent.toFixed(0)}`}</div>
               <div className="stat-label">Recent Spending</div>
             </div>
           </div>
@@ -145,7 +145,7 @@ const Home = () => {
                         <span className="order-mini-date">{formatDate(order.created_at)}</span>
                       </div>
                       <div className="order-mini-right">
-                        <span className="order-mini-amount">${parseFloat(order.total_amount).toFixed(2)}</span>
+                        <span className="order-mini-amount">₹{parseFloat(order.total_amount).toFixed(2)}</span>
                         <StatusBadge status={order.status} />
                       </div>
                     </div>

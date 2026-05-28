@@ -150,28 +150,7 @@ Resources:
           ToPort: 5432
           SourceSecurityGroupId: !Ref LambdaSecurityGroup
 
-  # ── Secrets Manager ───────────────────────────────────────────
-  JwtSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: shopflow/jwt-secret-key
-      Description: JWT signing secret for ShopFlow
-      GenerateSecretString:
-        SecretStringTemplate: '{}'
-        GenerateStringKey: value
-        PasswordLength: 64
-        ExcludeCharacters: '"@/\'
-
-  DbSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: shopflow/db-password
-      Description: Aurora database password for ShopFlow
-      GenerateSecretString:
-        SecretStringTemplate: '{}'
-        GenerateStringKey: value
-        PasswordLength: 32
-        ExcludeCharacters: '"@/\:'
+  # ── SSM Parameters (referenced at deploy time, free tier) ─────
 
   # ── Aurora Serverless v2 ──────────────────────────────────────
   DbSubnetGroup:
@@ -189,9 +168,7 @@ Resources:
       EngineVersion: '16.4'
       DatabaseName: shopflow
       MasterUsername: shopflow
-      ManageMasterUserPassword: true
-      MasterUserSecret:
-        SecretArn: !Ref DbSecret
+      MasterUserPassword: '{{resolve:ssm-secure:/shopflow/db-password}}'
       DBSubnetGroupName: !Ref DbSubnetGroup
       VpcSecurityGroupIds:
         - !Ref DbSecurityGroup
@@ -284,10 +261,9 @@ Resources:
       Environment:
         Variables:
           DATABASE_URL: !Sub
-            - postgresql+asyncpg://shopflow:{{resolve:secretsmanager:${DbSecretArn}:SecretString:value}}@${DbHost}/shopflow
+            - "postgresql+asyncpg://shopflow:{{resolve:ssm:/shopflow/db-password}}@${DbHost}/shopflow"
             - DbHost: !GetAtt AuroraCluster.Endpoint.Address
-              DbSecretArn: !Ref DbSecret
-          SECRET_KEY: !Sub '{{resolve:secretsmanager:${JwtSecret}:SecretString:value}}'
+          SECRET_KEY: '{{resolve:ssm:/shopflow/jwt-secret-key}}'
           DYNAMODB_BLOCKLIST_TABLE: !Ref JwtBlocklistTable
           AWS_REGION_NAME: !Ref AWS::Region
           ENVIRONMENT: production
@@ -296,11 +272,9 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref JwtBlocklistTable
-        - AWSSecretsManagerGetSecretValuePolicy:
-            SecretArn: !Ref JwtSecret
-        - AWSSecretsManagerGetSecretValuePolicy:
-            SecretArn: !Ref DbSecret
         - VPCAccessPolicy: {}
+        - SSMParameterReadPolicy:
+            ParameterName: shopflow/*
       Events:
         AuthApi:
           Type: HttpApi
@@ -337,20 +311,17 @@ Resources:
       Environment:
         Variables:
           DATABASE_URL: !Sub
-            - postgresql+asyncpg://shopflow:{{resolve:secretsmanager:${DbSecretArn}:SecretString:value}}@${DbHost}/shopflow
+            - "postgresql+asyncpg://shopflow:{{resolve:ssm:/shopflow/db-password}}@${DbHost}/shopflow"
             - DbHost: !GetAtt AuroraCluster.Endpoint.Address
-              DbSecretArn: !Ref DbSecret
-          SECRET_KEY: !Sub '{{resolve:secretsmanager:${JwtSecret}:SecretString:value}}'
+          SECRET_KEY: '{{resolve:ssm:/shopflow/jwt-secret-key}}'
           AWS_REGION_NAME: !Ref AWS::Region
           ENVIRONMENT: production
           SERVICE_NAME: product-service
           CORS_ORIGINS: !Sub '["https://${FrontendUrl}","http://localhost:5173"]'
       Policies:
-        - AWSSecretsManagerGetSecretValuePolicy:
-            SecretArn: !Ref DbSecret
-        - AWSSecretsManagerGetSecretValuePolicy:
-            SecretArn: !Ref JwtSecret
         - VPCAccessPolicy: {}
+        - SSMParameterReadPolicy:
+            ParameterName: shopflow/*
       Events:
         ProductsApi:
           Type: HttpApi
@@ -381,10 +352,9 @@ Resources:
       Environment:
         Variables:
           DATABASE_URL: !Sub
-            - postgresql+asyncpg://shopflow:{{resolve:secretsmanager:${DbSecretArn}:SecretString:value}}@${DbHost}/shopflow
+            - "postgresql+asyncpg://shopflow:{{resolve:ssm:/shopflow/db-password}}@${DbHost}/shopflow"
             - DbHost: !GetAtt AuroraCluster.Endpoint.Address
-              DbSecretArn: !Ref DbSecret
-          SECRET_KEY: !Sub '{{resolve:secretsmanager:${JwtSecret}:SecretString:value}}'
+          SECRET_KEY: '{{resolve:ssm:/shopflow/jwt-secret-key}}'
           SQS_ORDER_EVENTS_URL: !Ref OrderEventsQueue
           PRODUCT_SERVICE_URL: !Ref ProductServiceUrl
           AWS_REGION_NAME: !Ref AWS::Region
@@ -394,11 +364,9 @@ Resources:
       Policies:
         - SQSSendMessagePolicy:
             QueueName: !GetAtt OrderEventsQueue.QueueName
-        - AWSSecretsManagerGetSecretValuePolicy:
-            SecretArn: !Ref DbSecret
-        - AWSSecretsManagerGetSecretValuePolicy:
-            SecretArn: !Ref JwtSecret
         - VPCAccessPolicy: {}
+        - SSMParameterReadPolicy:
+            ParameterName: shopflow/*
       Events:
         OrdersApi:
           Type: HttpApi
@@ -436,6 +404,31 @@ Resources:
             BatchSize: 10
             FunctionResponseTypes:
               - ReportBatchItemFailures
+
+  MigrationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: shopflow-migration
+      CodeUri: services/migration/
+      Handler: app.migrate_and_seed.handler
+      Description: One-time migration and seed — invoke manually after first deploy
+      Timeout: 300
+      MemorySize: 256
+      Environment:
+        Variables:
+          DATABASE_URL: !Sub
+            - postgresql+asyncpg://shopflow:{{resolve:ssm:/shopflow/db-password}}@${DbHost}/shopflow
+            - DbHost: !GetAtt AuroraCluster.Endpoint.Address
+          ADMIN_EMAIL: admin@shopflow.com
+          ADMIN_PASSWORD: Admin123ShopFlow
+      VpcConfig:
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroup
+        SubnetIds:
+          - !Ref PrivateSubnet1
+          - !Ref PrivateSubnet2
+      Policies:
+        - VPCAccessPolicy: {}
 
 Outputs:
   ApiUrl:
