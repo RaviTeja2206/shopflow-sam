@@ -1,5 +1,4 @@
 from functools import lru_cache
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,29 +7,29 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
-        extra="ignore",        # ignore vars in .env we don't declare here
+        extra="ignore",
     )
 
     # Service identity
-    service_name: str = "shopflow-service"
+    service_name: str = "user-service"
     environment: str = "development"
     log_level: str = "INFO"
     debug: bool = False
 
-    # Database (not used by notification service but harmless)
-    database_url: str = "postgresql+asyncpg://shopflow:shopflow_secret@postgres:5432/shopflow"
+    # Database
+    database_url: str = "postgresql+asyncpg://shopflow:shopflow_secret@localhost:5432/shopflow"
 
-    # Redis
-    redis_url: str = "redis://redis:6379/0"
-
-    # Kafka
-    kafka_bootstrap_servers: str = "kafka:9092"
-
-    # JWT (only used by user-service, ignored by others)
+    # JWT
     secret_key: str = "change-this-in-production"
-    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
+
+    # CORS
+    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
+
+    # AWS
+    aws_region: str = "ap-south-1"
+    dynamodb_blocklist_table: str = "shopflow-jwt-blocklist"
 
 
 @lru_cache

@@ -1,12 +1,11 @@
 import uuid
-
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.redis import get_redis
+from app.core.dynamodb import is_token_blocklisted
 from app.core.security import decode_token
 from app.db.session import get_db
 from app.models.user import User
@@ -32,14 +31,12 @@ async def get_current_user(
         if not user_id_str or token_type != "access":
             raise credentials_exception
 
-        # Check Redis blocklist — covers logged-out tokens
-        if jti:
-            redis = await get_redis()
-            if await redis.exists(f"blocklist:{jti}"):
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Token has been revoked",
-                )
+        # Check DynamoDB blocklist — covers logged-out tokens
+        if jti and await is_token_blocklisted(jti):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token has been revoked",
+            )
 
         user_id = uuid.UUID(user_id_str)
     except (JWTError, ValueError):
@@ -47,10 +44,8 @@ async def get_current_user(
 
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
-
     if user is None or not user.is_active:
         raise credentials_exception
-
     return user
 
 

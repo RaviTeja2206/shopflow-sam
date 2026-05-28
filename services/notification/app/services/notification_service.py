@@ -78,3 +78,23 @@ class NotificationService:
             subject=subject,
             body=body,
         )
+
+
+async def handle_order_event(event: dict) -> None:
+    """
+    Top-level dispatcher — routes SQS events to the correct handler.
+    Called by sqs_handler.process_sqs_event() for each SQS message.
+    """
+    service = NotificationService()
+    event_type = event.get("event_type", "")
+
+    if event_type == "order.created":
+        await service.handle_order_created(event)
+    elif event_type == "order.updated":
+        await service.handle_order_updated(event)
+    elif event_type == "order.cancelled":
+        await service.handle_order_cancelled(event)
+    else:
+        from app.core.logging import get_logger
+        logger = get_logger(__name__)
+        logger.warning("unknown_event_type", event_type=event_type)

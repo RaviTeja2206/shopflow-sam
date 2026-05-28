@@ -1,0 +1,455 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: ShopFlow — E-commerce microservices on AWS Lambda + API Gateway
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 512
+    Layers:
+      - !Ref DependenciesLayer
+    VpcConfig:
+      SecurityGroupIds:
+        - !Ref LambdaSecurityGroup
+      SubnetIds:
+        - !Ref PrivateSubnet1
+        - !Ref PrivateSubnet2
+
+Parameters:
+  FrontendUrl:
+    Type: String
+    Default: shopflow-sam.vercel.app
+    Description: Vercel frontend URL for CORS
+
+  ProductServiceUrl:
+    Type: String
+    Default: https://placeholder.execute-api.ap-south-1.amazonaws.com/prod
+    Description: Product service URL (update after first deploy)
+
+  Stage:
+    Type: String
+    Default: prod
+    AllowedValues: [prod, staging]
+
+Resources:
+
+  # ── VPC ──────────────────────────────────────────────────────
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: Name
+          Value: shopflow-vpc
+
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+
+  PublicSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.3.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: true
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+
+  VPCGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+
+  PublicRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet1
+      RouteTableId: !Ref PublicRouteTable
+
+  NatEIP:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatEIP.AllocationId
+      SubnetId: !Ref PublicSubnet1
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+
+  PrivateRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+
+  PrivateSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet1
+      RouteTableId: !Ref PrivateRouteTable
+
+  PrivateSubnet2RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet2
+      RouteTableId: !Ref PrivateRouteTable
+
+  # ── Security Groups ───────────────────────────────────────────
+  LambdaSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Lambda functions security group
+      VpcId: !Ref VPC
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Aurora security group
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref LambdaSecurityGroup
+
+  # ── Secrets Manager ───────────────────────────────────────────
+  JwtSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: shopflow/jwt-secret-key
+      Description: JWT signing secret for ShopFlow
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: value
+        PasswordLength: 64
+        ExcludeCharacters: '"@/\'
+
+  DbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: shopflow/db-password
+      Description: Aurora database password for ShopFlow
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: value
+        PasswordLength: 32
+        ExcludeCharacters: '"@/\:'
+
+  # ── Aurora Serverless v2 ──────────────────────────────────────
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: shopflow aurora subnet group
+      SubnetIds:
+        - !Ref PrivateSubnet1
+        - !Ref PrivateSubnet2
+
+  AuroraCluster:
+    Type: AWS::RDS::DBCluster
+    Properties:
+      Engine: aurora-postgresql
+      EngineVersion: '16.4'
+      DatabaseName: shopflow
+      MasterUsername: shopflow
+      ManageMasterUserPassword: true
+      MasterUserSecret:
+        SecretArn: !Ref DbSecret
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VpcSecurityGroupIds:
+        - !Ref DbSecurityGroup
+      ServerlessV2ScalingConfiguration:
+        MinCapacity: 0.5
+        MaxCapacity: 4
+      BackupRetentionPeriod: 7
+      DeletionProtection: false
+
+  AuroraInstance:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBClusterIdentifier: !Ref AuroraCluster
+      DBInstanceClass: db.serverless
+      Engine: aurora-postgresql
+      PubliclyAccessible: false
+
+  # ── DynamoDB JWT Blocklist ────────────────────────────────────
+  JwtBlocklistTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: shopflow-jwt-blocklist
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: jti
+          AttributeType: S
+      KeySchema:
+        - AttributeName: jti
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  # ── SQS Queue ─────────────────────────────────────────────────
+  OrderEventsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: shopflow-order-events
+      VisibilityTimeout: 60
+      MessageRetentionPeriod: 86400
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt OrderEventsDLQ.Arn
+        maxReceiveCount: 3
+
+  OrderEventsDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: shopflow-order-events-dlq
+      MessageRetentionPeriod: 1209600
+
+  # ── Lambda Dependencies Layer ─────────────────────────────────
+  DependenciesLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: shopflow-dependencies
+      ContentUri: layer/
+      CompatibleRuntimes:
+        - python3.11
+    Metadata:
+      BuildMethod: python3.11
+
+  # ── API Gateway ───────────────────────────────────────────────
+  ShopFlowApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref Stage
+      CorsConfiguration:
+        AllowOrigins:
+          - !Sub https://${FrontendUrl}
+          - http://localhost:5173
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+
+  # ── Lambda Functions ──────────────────────────────────────────
+  UserServiceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: shopflow-user-service
+      CodeUri: services/user/
+      Handler: app.main.handler
+      Description: User auth, JWT, admin user management
+      Environment:
+        Variables:
+          DATABASE_URL: !Sub
+            - postgresql+asyncpg://shopflow:{{resolve:secretsmanager:${DbSecretArn}:SecretString:value}}@${DbHost}/shopflow
+            - DbHost: !GetAtt AuroraCluster.Endpoint.Address
+              DbSecretArn: !Ref DbSecret
+          SECRET_KEY: !Sub '{{resolve:secretsmanager:${JwtSecret}:SecretString:value}}'
+          DYNAMODB_BLOCKLIST_TABLE: !Ref JwtBlocklistTable
+          AWS_REGION_NAME: !Ref AWS::Region
+          ENVIRONMENT: production
+          SERVICE_NAME: user-service
+          CORS_ORIGINS: !Sub '["https://${FrontendUrl}","http://localhost:5173"]'
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JwtBlocklistTable
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref JwtSecret
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref DbSecret
+        - VPCAccessPolicy: {}
+      Events:
+        AuthApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShopFlowApi
+            Path: /api/v1/auth/{proxy+}
+            Method: ANY
+        UsersApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShopFlowApi
+            Path: /api/v1/users/{proxy+}
+            Method: ANY
+        AdminApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShopFlowApi
+            Path: /api/v1/admin/{proxy+}
+            Method: ANY
+        HealthApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShopFlowApi
+            Path: /health/user
+            Method: GET
+
+  ProductServiceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: shopflow-product-service
+      CodeUri: services/product/
+      Handler: app.main.handler
+      Description: Product catalog, categories, RBAC
+      Environment:
+        Variables:
+          DATABASE_URL: !Sub
+            - postgresql+asyncpg://shopflow:{{resolve:secretsmanager:${DbSecretArn}:SecretString:value}}@${DbHost}/shopflow
+            - DbHost: !GetAtt AuroraCluster.Endpoint.Address
+              DbSecretArn: !Ref DbSecret
+          SECRET_KEY: !Sub '{{resolve:secretsmanager:${JwtSecret}:SecretString:value}}'
+          AWS_REGION_NAME: !Ref AWS::Region
+          ENVIRONMENT: production
+          SERVICE_NAME: product-service
+          CORS_ORIGINS: !Sub '["https://${FrontendUrl}","http://localhost:5173"]'
+      Policies:
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref DbSecret
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref JwtSecret
+        - VPCAccessPolicy: {}
+      Events:
+        ProductsApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShopFlowApi
+            Path: /api/v1/products/{proxy+}
+            Method: ANY
+        CategoriesApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShopFlowApi
+            Path: /api/v1/categories/{proxy+}
+            Method: ANY
+        HealthApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShopFlowApi
+            Path: /health/product
+            Method: GET
+
+  OrderServiceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: shopflow-order-service
+      CodeUri: services/order/
+      Handler: app.main.handler
+      Description: Order lifecycle, inter-service HTTP, SQS publisher
+      Environment:
+        Variables:
+          DATABASE_URL: !Sub
+            - postgresql+asyncpg://shopflow:{{resolve:secretsmanager:${DbSecretArn}:SecretString:value}}@${DbHost}/shopflow
+            - DbHost: !GetAtt AuroraCluster.Endpoint.Address
+              DbSecretArn: !Ref DbSecret
+          SECRET_KEY: !Sub '{{resolve:secretsmanager:${JwtSecret}:SecretString:value}}'
+          SQS_ORDER_EVENTS_URL: !Ref OrderEventsQueue
+          PRODUCT_SERVICE_URL: !Ref ProductServiceUrl
+          AWS_REGION_NAME: !Ref AWS::Region
+          ENVIRONMENT: production
+          SERVICE_NAME: order-service
+          CORS_ORIGINS: !Sub '["https://${FrontendUrl}","http://localhost:5173"]'
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt OrderEventsQueue.QueueName
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref DbSecret
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref JwtSecret
+        - VPCAccessPolicy: {}
+      Events:
+        OrdersApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShopFlowApi
+            Path: /api/v1/orders/{proxy+}
+            Method: ANY
+        HealthApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShopFlowApi
+            Path: /health/order
+            Method: GET
+
+  NotificationServiceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: shopflow-notification-service
+      CodeUri: services/notification/
+      Handler: app.main.handler
+      Description: SQS consumer, order event notifications
+      Environment:
+        Variables:
+          AWS_REGION_NAME: !Ref AWS::Region
+          ENVIRONMENT: production
+          SERVICE_NAME: notification-service
+      Policies:
+        - SQSPollerPolicy:
+            QueueName: !GetAtt OrderEventsQueue.QueueName
+      Events:
+        SQSEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt OrderEventsQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub https://${ShopFlowApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}
+
+  AuroraEndpoint:
+    Description: Aurora cluster endpoint
+    Value: !GetAtt AuroraCluster.Endpoint.Address
+
+  JwtBlocklistTableName:
+    Description: DynamoDB JWT blocklist table
+    Value: !Ref JwtBlocklistTable
+
+  OrderEventsQueueUrl:
+    Description: SQS order events queue URL
+    Value: !Ref OrderEventsQueue

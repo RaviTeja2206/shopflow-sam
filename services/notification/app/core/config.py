@@ -1,5 +1,4 @@
 from functools import lru_cache
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,9 +13,9 @@ class Settings(BaseSettings):
     service_name: str = "notification-service"
     environment: str = "development"
     log_level: str = "INFO"
-    kafka_bootstrap_servers: str = "kafka:9092"
-    kafka_consumer_group: str = "notification-service-group"
-    redis_url: str = "redis://redis:6379/0"
+
+    # AWS
+    aws_region: str = "ap-south-1"
 
 
 @lru_cache

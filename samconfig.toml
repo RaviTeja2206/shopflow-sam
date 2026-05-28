@@ -1,0 +1,13 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "shopflow-sam"
+region = "ap-south-1"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+profile = "terraform-dev"
+s3_prefix = "shopflow-sam"
+image_repositories = []
+
+[default.build.parameters]
+profile = "terraform-dev"

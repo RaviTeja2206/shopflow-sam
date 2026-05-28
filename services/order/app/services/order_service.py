@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.http_client import get_product
-from app.core.kafka_producer import (
+from app.core.sqs_producer import (
     TOPIC_ORDER_CANCELLED,
     TOPIC_ORDER_CREATED,
     TOPIC_ORDER_UPDATED,
@@ -43,11 +43,11 @@ class OrderService:
         1. Validate all products exist and have sufficient stock
         2. Calculate total
         3. Create order + items in DB (single transaction)
-        4. Publish order.created event to Kafka
+        4. Publish order.created event to SQS
         5. Return order
 
         Steps 1-3 are atomic. Step 4 is fire-and-forget after commit.
-        If Kafka publish fails, the order still exists — we log the failure
+        If SQS publish fails, the order still exists — we log the failure
         and a retry mechanism handles it (dead letter queue in production).
         """
 
@@ -133,7 +133,7 @@ class OrderService:
             items=len(validated_items),
         )
 
-        # ── Step 4: Publish Kafka event ───────────────────────
+        # ── Step 4: Publish SQS event ────────────────────────
         # This happens AFTER the DB write succeeds.
         # The session hasn't committed yet but flush made the data visible
         # within this transaction. We publish optimistically — if the
@@ -157,10 +157,10 @@ class OrderService:
                 key=str(user_id),  # partition by user_id for ordering
             )
         except Exception:
-            # Don't fail the order if Kafka is down
+            # Don't fail the order if SQS is down
             # In production: write to outbox table instead
             logger.error(
-                "kafka_publish_failed_order_still_created",
+                "sqs_publish_failed_order_still_created",
                 order_id=str(order.id),
             )
 
@@ -273,7 +273,7 @@ class OrderService:
                 key=str(user_id),
             )
         except Exception:
-            logger.error("kafka_publish_failed", order_id=str(order_id))
+            logger.error("sqs_publish_failed", order_id=str(order_id))
 
         return order
 

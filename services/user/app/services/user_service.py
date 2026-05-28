@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
-from app.core.redis import get_redis
+from app.core.dynamodb import blocklist_token
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -155,7 +155,7 @@ class UserService:
             )
         db_token.is_revoked = True
 
-        # Blocklist access token in Redis so it dies immediately
+        # Blocklist access token in DynamoDB so it dies immediately
         try:
             payload = decode_token(access_token)
             jti = payload.get("jti")
@@ -163,8 +163,7 @@ class UserService:
             if jti and exp:
                 ttl = int(exp - datetime.now(timezone.utc).timestamp())
                 if ttl > 0:
-                    redis = await get_redis()
-                    await redis.setex(f"blocklist:{jti}", ttl, "1")
+                    await blocklist_token(jti, ttl)
         except JWTError:
             pass
 

@@ -1,3 +1,4 @@
+from mangum import Mangum
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -45,3 +46,6 @@ app.include_router(router, prefix="/api/v1")
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": settings.service_name}
+
+# Lambda handler — Mangum wraps FastAPI as ASGI adapter for AWS Lambda
+handler = Mangum(app, lifespan='off')
