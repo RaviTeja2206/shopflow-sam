@@ -1,17 +1,17 @@
 import axios from 'axios';
 
-// Single ingress gateway — all services routed by path
-// Use api.shopflow.com (mapped to 127.0.0.1 in /etc/hosts)
-// Browser will automatically set the Host header
-const INGRESS = 'http://api.shopflow.com';
+// API base URL — set via environment variable
+// Development (minikube): VITE_API_URL=http://api.shopflow.com
+// Production (AWS):       VITE_API_URL=https://abc123.execute-api.ap-south-1.amazonaws.com
+const API_BASE = import.meta.env.VITE_API_URL || 'http://api.shopflow.com';
 
-export const AUTH_API    = `${INGRESS}/api/v1`;
-export const PRODUCT_API = `${INGRESS}/api/v1`;
-export const ORDER_API   = `${INGRESS}/api/v1`;
+export const AUTH_API    = `${API_BASE}/api/v1`;
+export const PRODUCT_API = `${API_BASE}/api/v1`;
+export const ORDER_API   = `${API_BASE}/api/v1`;
 
 const api = axios.create({
-  headers: { 
-    'Content-Type': 'application/json'
+  headers: {
+    'Content-Type': 'application/json',
   },
 });
 
@@ -36,7 +36,6 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-
     if (error.response?.status === 401 && !originalRequest._retry) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
@@ -46,16 +45,13 @@ api.interceptors.response.use(
           return api(originalRequest);
         }).catch(err => Promise.reject(err));
       }
-
       originalRequest._retry = true;
       isRefreshing = true;
-
       const refreshToken = localStorage.getItem('refreshToken');
       if (!refreshToken) {
         isRefreshing = false;
         return Promise.reject(error);
       }
-
       try {
         const res = await axios.post(`${AUTH_API}/auth/refresh`, {
           refresh_token: refreshToken,
@@ -76,7 +72,6 @@ api.interceptors.response.use(
         isRefreshing = false;
       }
     }
-
     return Promise.reject(error);
   }
 );
