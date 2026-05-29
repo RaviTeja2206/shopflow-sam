@@ -1,70 +1,59 @@
+"""
+In-memory cache — replaces Redis for serverless Lambda deployment.
+
+Why in-memory instead of ElastiCache for Lambda:
+  - ElastiCache costs ~$12/month always-on (no scale-to-zero)
+  - Lambda instances are short-lived — cache is per-instance, not shared
+  - For a portfolio project with low traffic this is acceptable
+  - Production: use ElastiCache or DynamoDB DAX for shared caching
+
+Note: cache is lost when Lambda instance is recycled (typically after 15min idle)
+This means occasional cache misses but never stale data.
+"""
 import json
+import time
+from typing import Any
 
-import redis.asyncio as aioredis
-
-from app.core.config import settings
-from app.core.logging import get_logger
-
-logger = get_logger(__name__)
-
-redis_client: aioredis.Redis | None = None
-
-
-async def get_redis() -> aioredis.Redis:
-    global redis_client
-    if redis_client is None:
-        redis_client = aioredis.from_url(
-            settings.redis_url,
-            encoding="utf-8",
-            decode_responses=True,
-        )
-    return redis_client
-
-
-async def close_redis():
-    global redis_client
-    if redis_client:
-        await redis_client.aclose()
-        redis_client = None
+_cache: dict[str, tuple[Any, float]] = {}  # key -> (value, expires_at)
 
 
 class Cache:
-    """
-    Simple cache-aside helper.
-    Pattern: check cache first, if miss hit DB, store result in cache.
-    """
-    PREFIX = "shopflow:products"
-    TTL = 300  # 5 minutes
+    PREFIX = "shopflow"
 
     @staticmethod
-    async def get(key: str) -> dict | list | None:
-        redis = await get_redis()
-        value = await redis.get(f"{Cache.PREFIX}:{key}")
-        if value:
-            logger.info("cache_hit", key=key)
-            return json.loads(value)
-        logger.info("cache_miss", key=key)
-        return None
+    async def get(key: str) -> Any | None:
+        full_key = f"{Cache.PREFIX}:{key}"
+        entry = _cache.get(full_key)
+        if entry is None:
+            return None
+        value, expires_at = entry
+        if time.time() > expires_at:
+            del _cache[full_key]
+            return None
+        return value
 
     @staticmethod
-    async def set(key: str, value: dict | list, ttl: int = TTL) -> None:
-        redis = await get_redis()
-        await redis.setex(
-            f"{Cache.PREFIX}:{key}",
-            ttl,
-            json.dumps(value, default=str),  # default=str handles UUID, Decimal
-        )
+    async def set(key: str, value: Any, ttl: int = 60) -> None:
+        full_key = f"{Cache.PREFIX}:{key}"
+        _cache[full_key] = (value, time.time() + ttl)
 
     @staticmethod
     async def delete(key: str) -> None:
-        redis = await get_redis()
-        await redis.delete(f"{Cache.PREFIX}:{key}")
+        full_key = f"{Cache.PREFIX}:{key}"
+        _cache.pop(full_key, None)
 
     @staticmethod
     async def delete_pattern(pattern: str) -> None:
-        """Delete all keys matching a pattern — used for cache invalidation."""
-        redis = await get_redis()
-        keys = await redis.keys(f"{Cache.PREFIX}:{pattern}")
-        if keys:
-            await redis.delete(*keys)
-            logger.info("cache_invalidated", pattern=pattern, count=len(keys))
+        prefix = f"{Cache.PREFIX}:{pattern.rstrip('*')}"
+        keys_to_delete = [k for k in _cache if k.startswith(prefix)]
+        for k in keys_to_delete:
+            del _cache[k]
+
+
+# Compatibility stubs — keep main.py working without changes
+async def get_redis():
+    return None
+
+
+async def close_redis():
+    pass

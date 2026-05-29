@@ -156,12 +156,14 @@ class OrderService:
                 },
                 key=str(user_id),  # partition by user_id for ordering
             )
-        except Exception:
+        except Exception as e:
             # Don't fail the order if SQS is down
             # In production: write to outbox table instead
             logger.error(
                 "sqs_publish_failed_order_still_created",
                 order_id=str(order.id),
+                error=str(e),
+                error_type=type(e).__name__,
             )
 
         return order

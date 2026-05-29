@@ -8,7 +8,6 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from app.api.v1.router import router
 from app.core.config import settings
 from app.core.logging import get_logger, setup_logging
-from app.core.redis import close_redis, get_redis
 
 logger = get_logger(__name__)
 
@@ -17,9 +16,7 @@ logger = get_logger(__name__)
 async def lifespan(app: FastAPI):
     setup_logging()
     logger.info("starting", service=settings.service_name, env=settings.environment)
-    await get_redis()
     yield
-    await close_redis()
     logger.info("shutting down", service=settings.service_name)
 
 

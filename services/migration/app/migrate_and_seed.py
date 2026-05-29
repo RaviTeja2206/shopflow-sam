@@ -1,17 +1,10 @@
 """
 One-time migration and seed Lambda.
-Invoked manually after first SAM deploy:
-  aws lambda invoke --function-name shopflow-migration response.json
-
-Does:
-  1. Creates PostgreSQL schemas (users, products, orders)
-  2. Runs alembic migrations for all 3 services
-  3. Creates admin user
-  4. Seeds categories and products with real images
+Invoke manually after first SAM deploy:
+  aws lambda invoke --function-name shopflow-migration --profile terraform-dev --region ap-south-1 response.json
 """
 import asyncio
 import os
-import sys
 import uuid
 
 import asyncpg
@@ -24,22 +17,19 @@ DATABASE_URL = os.environ["DATABASE_URL"].replace(
 )
 
 ADMIN_EMAIL    = os.environ.get("ADMIN_EMAIL", "admin@shopflow.com")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin123!")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin123ShopFlow")
 ADMIN_NAME     = os.environ.get("ADMIN_NAME", "ShopFlow Admin")
 
 
-# ── Seed data ─────────────────────────────────────────────────
-
 CATEGORIES = [
-    {"name": "Electronics",    "description": "Latest gadgets and electronic devices"},
-    {"name": "Clothing",       "description": "Fashion and apparel for all occasions"},
-    {"name": "Sports",         "description": "Sports equipment and fitness gear"},
-    {"name": "Books",          "description": "Books, eBooks and educational material"},
-    {"name": "Home & Garden",  "description": "Everything for your home and garden"},
+    {"name": "Electronics",   "description": "Latest gadgets and electronic devices"},
+    {"name": "Clothing",      "description": "Fashion and apparel for all occasions"},
+    {"name": "Sports",        "description": "Sports equipment and fitness gear"},
+    {"name": "Books",         "description": "Books, eBooks and educational material"},
+    {"name": "Home & Garden", "description": "Everything for your home and garden"},
 ]
 
 PRODUCTS = [
-    # Electronics
     {
         "category": "Electronics",
         "name": "MacBook Pro 14-inch",
@@ -74,13 +64,12 @@ PRODUCTS = [
     },
     {
         "category": "Electronics",
-        "name": "Samsung 4K OLED TV 55\"",
+        "name": "Samsung 4K OLED TV 55 inch",
         "description": "55-inch 4K OLED display with HDR10+ and Dolby Atmos sound.",
         "price": "109990.00",
         "stock_quantity": 8,
         "image_url": "https://images.unsplash.com/photo-1593359677879-a4bb92f4834c?w=600&q=80",
     },
-    # Clothing
     {
         "category": "Clothing",
         "name": "Nike Air Max 270",
@@ -91,7 +80,7 @@ PRODUCTS = [
     },
     {
         "category": "Clothing",
-        "name": "Levi's 501 Original Jeans",
+        "name": "Levis 501 Original Jeans",
         "description": "The original straight fit jeans. Classic 5-pocket styling.",
         "price": "3999.00",
         "stock_quantity": 40,
@@ -109,11 +98,10 @@ PRODUCTS = [
         "category": "Clothing",
         "name": "Adidas Ultraboost 23",
         "description": "Responsive BOOST midsole with Primeknit+ upper for runners.",
-        "price": "15999.00",
+        "price": "16999.00",
         "stock_quantity": 35,
         "image_url": "https://images.unsplash.com/photo-1608231387042-66d1773070a5?w=600&q=80",
     },
-    # Sports
     {
         "category": "Sports",
         "name": "Yoga Mat Pro",
@@ -146,7 +134,6 @@ PRODUCTS = [
         "stock_quantity": 20,
         "image_url": "https://images.unsplash.com/photo-1617083934555-ac4e4b8c8e62?w=600&q=80",
     },
-    # Books
     {
         "category": "Books",
         "name": "Clean Code",
@@ -171,7 +158,6 @@ PRODUCTS = [
         "stock_quantity": 75,
         "image_url": "https://images.unsplash.com/photo-1512820790803-83ca734da794?w=600&q=80",
     },
-    # Home & Garden
     {
         "category": "Home & Garden",
         "name": "Dyson V15 Detect",
@@ -199,7 +185,7 @@ PRODUCTS = [
     {
         "category": "Home & Garden",
         "name": "Weber Spirit II Gas Grill",
-        "description": "3-burner propane grill with iGrill compatibility. 529 sq inch cooking area.",
+        "description": "3-burner propane grill. 529 sq inch cooking area.",
         "price": "45999.00",
         "stock_quantity": 8,
         "image_url": "https://images.unsplash.com/photo-1555041469-a586c61ea9bc?w=600&q=80",
@@ -210,13 +196,12 @@ PRODUCTS = [
 def slugify(text: str) -> str:
     import re
     text = text.lower().strip()
-    text = re.sub(r'[^\w\s-]', '', text)
-    text = re.sub(r'[\s_-]+', '-', text)
+    text = re.sub(r"[^\w\s-]", "", text)
+    text = re.sub(r"[\s_-]+", "-", text)
     return text
 
 
-async def run_migrations(conn: asyncpg.Connection) -> None:
-    """Create schemas and tables."""
+async def create_schemas(conn: asyncpg.Connection) -> None:
     print("Creating schemas...")
     for schema in ["users", "products", "orders"]:
         await conn.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
@@ -224,46 +209,169 @@ async def run_migrations(conn: asyncpg.Connection) -> None:
         print(f"  ✅ schema '{schema}' ready")
 
 
-async def create_admin(conn: asyncpg.Connection) -> str:
-    """Create admin user, return user_id."""
+async def create_tables(conn: asyncpg.Connection) -> None:
+    print("Creating tables...")
+
+    # users.users
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS users.users (
+            email           VARCHAR(255) NOT NULL UNIQUE,
+            hashed_password VARCHAR(255) NOT NULL,
+            full_name       VARCHAR(255) NOT NULL,
+            is_active       BOOLEAN NOT NULL DEFAULT true,
+            is_verified     BOOLEAN NOT NULL DEFAULT false,
+            role            VARCHAR(20)  NOT NULL DEFAULT 'user',
+            id              UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+            created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    await conn.execute("CREATE INDEX IF NOT EXISTS ix_users_users_email ON users.users(email)")
+    print("  ✅ users.users")
+
+    # users.refresh_tokens
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS users.refresh_tokens (
+            user_id    UUID NOT NULL REFERENCES users.users(id) ON DELETE CASCADE,
+            token      TEXT NOT NULL UNIQUE,
+            is_revoked BOOLEAN NOT NULL DEFAULT false,
+            id         UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    await conn.execute("CREATE INDEX IF NOT EXISTS ix_users_refresh_tokens_token ON users.refresh_tokens(token)")
+    await conn.execute("CREATE INDEX IF NOT EXISTS ix_users_refresh_tokens_user_id ON users.refresh_tokens(user_id)")
+    print("  ✅ users.refresh_tokens")
+
+    # products.categories
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS products.categories (
+            name        VARCHAR(100) NOT NULL UNIQUE,
+            slug        VARCHAR(120) NOT NULL UNIQUE,
+            description TEXT,
+            id          UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+            created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    print("  ✅ products.categories")
+
+    # products.products
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS products.products (
+            name           VARCHAR(255) NOT NULL,
+            slug           VARCHAR(280) NOT NULL UNIQUE,
+            description    TEXT,
+            price          NUMERIC(10,2) NOT NULL,
+            stock_quantity INTEGER NOT NULL DEFAULT 0,
+            is_active      BOOLEAN NOT NULL DEFAULT true,
+            image_url      VARCHAR(500),
+            category_id    UUID REFERENCES products.categories(id),
+            id             UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+            created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    print("  ✅ products.products")
+
+    # orders.orderstatus enum — check if exists with correct case first
+    enum_exists = await conn.fetchval("""
+        SELECT EXISTS (
+            SELECT 1 FROM pg_type t
+            JOIN pg_namespace n ON n.oid = t.typnamespace
+            WHERE n.nspname = 'orders' AND t.typname = 'orderstatus'
+        )
+    """)
+
+    if enum_exists:
+        # Check if enum has correct uppercase values
+        enum_values = await conn.fetch("""
+            SELECT enumlabel FROM pg_enum e
+            JOIN pg_type t ON t.oid = e.enumtypid
+            JOIN pg_namespace n ON n.oid = t.typnamespace
+            WHERE n.nspname = 'orders' AND t.typname = 'orderstatus'
+        """)
+        values = [r['enumlabel'] for r in enum_values]
+        if 'PENDING' not in values:
+            # Wrong case — drop and recreate
+            print("  ⚠️  Fixing orderstatus enum case...")
+            await conn.execute("DROP TABLE IF EXISTS orders.order_items")
+            await conn.execute("DROP TABLE IF EXISTS orders.orders")
+            await conn.execute("DROP TYPE orders.orderstatus")
+            enum_exists = False
+
+    if not enum_exists:
+        await conn.execute("""
+            CREATE TYPE orders.orderstatus AS ENUM (
+                'PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'
+            )
+        """)
+    print("  ✅ orders.orderstatus enum")
+
+    # orders.orders
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS orders.orders (
+            user_id          UUID NOT NULL,
+            status           orders.orderstatus NOT NULL DEFAULT 'PENDING',
+            total_amount     NUMERIC(12,2) NOT NULL,
+            shipping_address TEXT NOT NULL,
+            notes            TEXT,
+            id               UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+            created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    print("  ✅ orders.orders")
+
+    # orders.order_items
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS orders.order_items (
+            order_id     UUID NOT NULL REFERENCES orders.orders(id) ON DELETE CASCADE,
+            product_id   UUID NOT NULL,
+            product_name VARCHAR(255) NOT NULL,
+            unit_price   NUMERIC(10,2) NOT NULL,
+            quantity     INTEGER NOT NULL,
+            id           UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+            created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+    print("  ✅ orders.order_items")
+
+
+async def create_admin(conn: asyncpg.Connection) -> None:
     existing = await conn.fetchrow(
-        "SELECT id, role FROM users.users WHERE email = $1",
-        ADMIN_EMAIL,
+        "SELECT id, role FROM users.users WHERE email = $1", ADMIN_EMAIL
     )
     if existing:
         if existing["role"] != "admin":
             await conn.execute(
-                "UPDATE users.users SET role = 'admin' WHERE email = $1",
-                ADMIN_EMAIL,
+                "UPDATE users.users SET role = 'admin' WHERE email = $1", ADMIN_EMAIL
             )
             print(f"  ✅ Promoted existing user to admin: {ADMIN_EMAIL}")
         else:
             print(f"  ✅ Admin already exists: {ADMIN_EMAIL}")
-        return str(existing["id"])
+        return
 
     hashed = pwd_context.hash(ADMIN_PASSWORD)
-    admin_id = uuid.uuid4()
     await conn.execute(
         """
         INSERT INTO users.users
             (id, email, hashed_password, full_name, is_active, is_verified, role)
         VALUES ($1, $2, $3, $4, true, true, 'admin')
         """,
-        admin_id, ADMIN_EMAIL, hashed, ADMIN_NAME,
+        uuid.uuid4(), ADMIN_EMAIL, hashed, ADMIN_NAME,
     )
-    print(f"  ✅ Admin created: {ADMIN_EMAIL} / {ADMIN_PASSWORD}")
-    return str(admin_id)
+    print(f"  ✅ Admin created: {ADMIN_EMAIL}")
 
 
 async def seed_products(conn: asyncpg.Connection) -> None:
-    """Seed categories and products."""
-    # Check if already seeded
     count = await conn.fetchval("SELECT COUNT(*) FROM products.products")
     if count > 0:
-        print(f"  ℹ️  Products already seeded ({count} products found), skipping")
+        print(f"  ℹ️  Already seeded ({count} products), skipping")
         return
 
-    print("Seeding categories...")
     category_ids = {}
     for cat in CATEGORIES:
         slug = slugify(cat["name"])
@@ -271,8 +379,7 @@ async def seed_products(conn: asyncpg.Connection) -> None:
         await conn.execute(
             """
             INSERT INTO products.categories (id, name, slug, description)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (slug) DO NOTHING
+            VALUES ($1, $2, $3, $4) ON CONFLICT (slug) DO NOTHING
             """,
             cat_id, cat["name"], slug, cat["description"],
         )
@@ -282,43 +389,34 @@ async def seed_products(conn: asyncpg.Connection) -> None:
         category_ids[cat["name"]] = row["id"]
         print(f"  ✅ Category: {cat['name']}")
 
-    print("Seeding products...")
     for prod in PRODUCTS:
         slug = slugify(prod["name"])
-        prod_id = uuid.uuid4()
-        cat_id = category_ids.get(prod["category"])
         await conn.execute(
             """
             INSERT INTO products.products
-                (id, name, slug, description, price, stock_quantity,
-                 is_active, image_url, category_id)
+                (id, name, slug, description, price, stock_quantity, is_active, image_url, category_id)
             VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8)
             ON CONFLICT (slug) DO NOTHING
             """,
-            prod_id,
-            prod["name"],
-            slug,
-            prod["description"],
-            prod["price"],
-            prod["stock_quantity"],
-            prod["image_url"],
-            cat_id,
+            uuid.uuid4(), prod["name"], slug, prod["description"],
+            prod["price"], prod["stock_quantity"],
+            prod["image_url"], category_ids.get(prod["category"]),
         )
         print(f"  ✅ Product: {prod['name']}")
 
 
 async def main():
     print("=== ShopFlow Migration & Seed ===\n")
-
     conn = await asyncpg.connect(DATABASE_URL)
     try:
-        await run_migrations(conn)
+        await create_schemas(conn)
+        print("\nCreating tables...")
+        await create_tables(conn)
         print("\nCreating admin user...")
         await create_admin(conn)
         print("\nSeeding sample data...")
         await seed_products(conn)
         print("\n=== Done! ===")
-        print(f"Admin: {ADMIN_EMAIL} / {ADMIN_PASSWORD}")
         return {"status": "success", "message": "Migration and seed completed"}
     except Exception as e:
         print(f"\n❌ Error: {e}")
@@ -328,7 +426,6 @@ async def main():
 
 
 def handler(event, context):
-    """Lambda handler."""
     return asyncio.get_event_loop().run_until_complete(main())
 
 

@@ -4,7 +4,7 @@ Description: ShopFlow — E-commerce microservices on AWS Lambda + API Gateway
 
 Globals:
   Function:
-    Runtime: python3.11
+    Runtime: python3.13
     Timeout: 30
     MemorySize: 512
     Layers:
@@ -24,7 +24,7 @@ Parameters:
 
   ProductServiceUrl:
     Type: String
-    Default: https://placeholder.execute-api.ap-south-1.amazonaws.com/prod
+    Default: https://km79px9pua.execute-api.ap-south-1.amazonaws.com
     Description: Product service URL (update after first deploy)
 
   Stage:
@@ -168,7 +168,7 @@ Resources:
       EngineVersion: '16.4'
       DatabaseName: shopflow
       MasterUsername: shopflow
-      MasterUserPassword: '{{resolve:ssm-secure:/shopflow/db-password}}'
+      MasterUserPassword: '{{resolve:ssm-secure:/shopflow/db-password-secure}}'
       DBSubnetGroupName: !Ref DbSubnetGroup
       VpcSecurityGroupIds:
         - !Ref DbSecurityGroup
@@ -226,15 +226,15 @@ Resources:
       LayerName: shopflow-dependencies
       ContentUri: layer/
       CompatibleRuntimes:
-        - python3.11
+        - python3.13
     Metadata:
-      BuildMethod: python3.11
+      BuildMethod: python3.13
 
   # ── API Gateway ───────────────────────────────────────────────
   ShopFlowApi:
     Type: AWS::Serverless::HttpApi
     Properties:
-      StageName: !Ref Stage
+      StageName: $default
       CorsConfiguration:
         AllowOrigins:
           - !Sub https://${FrontendUrl}
@@ -433,7 +433,7 @@ Resources:
 Outputs:
   ApiUrl:
     Description: API Gateway endpoint URL
-    Value: !Sub https://${ShopFlowApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}
+    Value: !Sub https://${ShopFlowApi}.execute-api.${AWS::Region}.amazonaws.com
 
   AuroraEndpoint:
     Description: Aurora cluster endpoint

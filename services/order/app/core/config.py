@@ -1,5 +1,4 @@
 from functools import lru_cache
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,18 +15,20 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     debug: bool = False
 
-    database_url: str = "postgresql+asyncpg://shopflow:shopflow_secret@postgres:5432/shopflow"
-    redis_url: str = "redis://redis:6379/0"
-    kafka_bootstrap_servers: str = "kafka:9092"
+    database_url: str = "postgresql+asyncpg://shopflow:shopflow_secret@localhost:5432/shopflow"
 
-    # Inter-service URLs — use Docker service names as hostnames
-    product_service_url: str = "http://product-service:8000"
-    user_service_url: str = "http://user-service:8000"
+    # Inter-service URLs — overridden by SAM template in production
+    product_service_url: str = "http://localhost:8002"
+    user_service_url: str = "http://localhost:8001"
 
     secret_key: str = "change-this-in-production"
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
+
+    # AWS
+    aws_region: str = "ap-south-1"
+    sqs_order_events_url: str = ""  # injected by SAM template
 
 
 @lru_cache
